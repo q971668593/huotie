@@ -1,0 +1,7 @@
+node_modules/
+dist/
+src-tauri/target/
+*.log
+.DS_Store
+# 安装包不进仓库(走 Release 发布)
+/活贴_*_x64-setup.exe

@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "活贴默认能力:事件监听、窗口操作、快捷键",
+  "windows": [
+    "sticker",
+    "quickinput",
+    "panel"
+  ],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:event:allow-listen",
+    "core:event:allow-emit",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-center",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:webview:allow-create-webview-window",
+    "global-shortcut:default",
+    "autostart:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-outer-position"
+  ]
+}
