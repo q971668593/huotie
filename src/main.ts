@@ -163,7 +163,11 @@ function mountSticker() {
       }, 120);
     }
   });
-  invoke<Task[]>("get_tasks").then((t) => { tasks = t; render(); });
+  // 启动拉一次,失败就 1 秒后重试;悬停展开时后端也会顺手推最新列表,不可能长期对不上
+  const loadTasks = () => invoke<Task[]>("get_tasks").then((t) => { tasks = t; render(); }).catch(() => {
+    window.setTimeout(loadTasks, 1000);
+  });
+  loadTasks();
   listen<Task[]>("tasks-changed", (ev) => { tasks = ev.payload; render(); });
 
   render();
@@ -201,6 +205,11 @@ function mountPanel() {
         <div class="st-set-row">
           <div class="st-set-label">开机自动启动</div>
           <button class="st-toggle" id="st-autostart" role="switch"></button>
+        </div>
+        <div class="st-set-row">
+          <div class="st-set-label">小条上下位置 <span class="st-y-val" id="st-y-val">50</span></div>
+          <input type="range" class="st-y-slider" id="st-y-slider" min="0" max="100" step="1" value="50" />
+          <div class="st-set-hint">0 = 最上方,100 = 最下方;拖动后小条和面板一起跟过去,也能直接拖小条</div>
         </div>
         <div class="st-toast" id="st-toast"></div>
       </div>
@@ -301,14 +310,18 @@ function mountPanel() {
 
   /* ---- 设置 ---- */
 
-  interface Settings { hotkey: string; autostart: boolean }
-  let settings: Settings = { hotkey: "ctrl+b", autostart: true };
+  interface Settings { hotkey: string; autostart: boolean; strip_y_percent: number | null }
+  let settings: Settings = { hotkey: "ctrl+b", autostart: true, strip_y_percent: 50 };
 
   const gearBtn = document.getElementById("st-gear")!;
   const settingsView = document.getElementById("st-settings")!;
   const backBtn = document.getElementById("st-back")!;
   const hotkeyBtn = document.getElementById("st-hotkey-btn") as HTMLButtonElement;
   const autostartBtn = document.getElementById("st-autostart")!;
+  const ySlider = document.getElementById("st-y-slider") as HTMLInputElement;
+  const yVal = document.getElementById("st-y-val")!;
+  let ySliding = false;
+  let yTimer: number | null = null;
   const toast = document.getElementById("st-toast")!;
   const footHotkey = document.getElementById("st-foot-hotkey")!;
 
@@ -330,6 +343,9 @@ function mountPanel() {
     hotkeyBtn.textContent = disp;
     footHotkey.textContent = disp;
     autostartBtn.classList.toggle("is-on", settings.autostart);
+    const pct = Math.round(settings.strip_y_percent ?? 50);
+    yVal.textContent = `${pct}`;
+    if (!ySliding) ySlider.value = `${pct}`;
   }
 
   function showToast(msg: string, bad = false) {
@@ -393,6 +409,23 @@ function mountPanel() {
     }
   }, true);
 
+  // 小条上下位置:滑杆拖动即时生效(防抖),面板跟随一起走
+  ySlider.addEventListener("pointerdown", () => { ySliding = true; });
+  window.addEventListener("pointerup", () => { ySliding = false; });
+  ySlider.addEventListener("input", () => {
+    const v = Number(ySlider.value);
+    yVal.textContent = `${v}`;
+    if (yTimer) window.clearTimeout(yTimer);
+    yTimer = window.setTimeout(async () => {
+      try {
+        settings = await invoke("set_strip_y_percent", { percent: v }) as Settings;
+        renderSettings();
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    }, 80);
+  });
+
   autostartBtn.addEventListener("click", async () => {
     try {
       settings = await invoke("set_autostart", { enabled: !settings.autostart }) as Settings;
@@ -406,7 +439,11 @@ function mountPanel() {
   invoke<Settings>("get_settings").then((st) => { settings = st; renderSettings(); });
   listen<Settings>("settings-changed", (ev) => { settings = ev.payload; renderSettings(); });
 
-  invoke<Task[]>("get_tasks").then((t) => { tasks = t; render(); });
+  // 启动拉一次,失败就 1 秒后重试;悬停展开时后端也会顺手推最新列表,不可能长期对不上
+  const loadTasks = () => invoke<Task[]>("get_tasks").then((t) => { tasks = t; render(); }).catch(() => {
+    window.setTimeout(loadTasks, 1000);
+  });
+  loadTasks();
   listen<Task[]>("tasks-changed", (ev) => { tasks = ev.payload; render(); });
 
   render();

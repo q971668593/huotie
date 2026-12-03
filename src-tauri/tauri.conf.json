@@ -15,7 +15,7 @@
         "label": "sticker",
         "url": "index.html?window=sticker",
         "width": 40,
-        "height": 480,
+        "height": 240,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
@@ -54,6 +54,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "languages": [
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }
