@@ -232,9 +232,13 @@ fn set_expanded(app: tauri::AppHandle, expanded: bool) {
     if let Some(panel) = app.get_webview_window("panel") {
         if expanded {
             position_panel(&app, &panel);
+            // 展开:先恢复接收鼠标事件,再显示
+            let _ = panel.set_ignore_cursor_events(false);
             let _ = panel.show();
         } else {
             let _ = panel.hide();
+            // 隐藏时必须鼠标穿透,否则看不见但挡点击
+            let _ = panel.set_ignore_cursor_events(true);
         }
     }
 }
@@ -282,6 +286,81 @@ fn position_sticker_at(win: &tauri::WebviewWindow, y_percent: Option<f64>) {
         }
     }
 }
+
+/// 原生纵向拖动:后台线程按物理光标逐帧移动贴纸,X 始终钉在右缘。
+/// 前端只负责按下时启动、松开时停止+持久化。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn strip_drag_start(app: tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let win = match app.get_webview_window("sticker") {
+        Some(w) => w,
+        None => return,
+    };
+    let hwnd = match win.hwnd() {
+        Ok(h) => h.0 as isize,
+        Err(_) => return,
+    };
+    // 拖动起始光标位置与窗口位置(物理像素)
+    #[repr(C)]
+    struct POINT { x: i32, y: i32 }
+    extern "system" {
+        fn GetCursorPos(p: *mut POINT) -> i32;
+        fn GetWindowRect(hwnd: isize, r: *mut RECT) -> i32;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        fn GetAsyncKeyState(vk: i32) -> i16;
+        fn GetSystemMetrics(idx: i32) -> i32;
+    }
+    #[repr(C)]
+    struct RECT { left: i32, top: i32, right: i32, bottom: i32 }
+
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetCursorPos(&mut pt);
+        GetWindowRect(hwnd, &mut rc);
+        let start_cx = pt.x;
+        let start_cy = pt.y;
+        let win_w = rc.right - rc.left;
+        let win_h = rc.bottom - rc.top;
+        // X 目标:主屏右缘(物理像素)。多屏时以光标所在位置近似
+        let screen_w = GetSystemMetrics(0);
+        let target_x = screen_w - win_w;
+        let start_wy = rc.top;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            let mut last_y = start_wy;
+            loop {
+                // 左键松开 → 结束
+                if GetAsyncKeyState(0x01) >= 0 || stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut p2 = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut p2);
+                let dy = p2.y - start_cy;
+                let ny = start_wy + dy;
+                if ny != last_y {
+                    // SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE = 0x1|0x4|0x10 = 0x15
+                    SetWindowPos(hwnd, 0, target_x, ny, 0, 0, 0x15);
+                    last_y = ny;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            // 结束:吸附 + 持久化(回主线程语义通过 tauri 命令自身即可)
+            snap_strip(app2.clone());
+            save_strip_position(app2);
+        });
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn strip_drag_start(_app: tauri::AppHandle) {}
 
 /// 松手吸附:把贴纸 X 钉回所在屏右缘,Y 保持不变并夹进屏幕
 #[tauri::command]
@@ -505,7 +584,8 @@ fn main() {
             set_hotkey,
             set_autostart,
             save_strip_position,
-            snap_strip
+            snap_strip,
+            strip_drag_start
         ])
         .run(tauri::generate_context!())
         .expect("error while running huotie");

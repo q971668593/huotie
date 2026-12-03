@@ -106,7 +106,7 @@ function mountQuickInput() {
 function mountSticker() {
   document.body.innerHTML = `
     <div class="st-strip" id="st-strip">
-      <div class="st-strip-logo">活</div>
+      <div class="st-strip-logo"><img class="st-logo-img" src="/logo.svg" alt="" draggable="false" /></div>
       <div class="st-strip-items" id="st-strip-items"></div>
       <div class="st-strip-tail" id="st-strip-tail"></div>
     </div>`;
@@ -134,42 +134,35 @@ function mountSticker() {
     invoke("emit_collapse_request", {}).catch(() => {});
   });
 
-  /* ---- 纵向拖动:指针捕获,鼠标位移直接换算窗口 Y,松手吸回右缘并记位置 ---- */
-  let dragState: { startY: number; winY: number } | null = null;
-  strip.addEventListener("mousedown", async (e) => {
+  /* ---- 纵向拖动:交给后端原生线程逐帧跟手(快、不卡),前端只管启动时机 ---- */
+  let dragState: { startY: number; moved: boolean } | null = null;
+  strip.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
-    try {
-      const pos = await getCurrentWindow().outerPosition();
-      const scale = await getCurrentWindow().scaleFactor();
-      dragState = { startY: e.screenY * scale, winY: pos.y };
+    dragState = { startY: e.screenY, moved: false };
+  });
+  strip.addEventListener("pointermove", (e) => {
+    if (!dragState || dragState.moved) return;
+    // 移动超过 4px 才算拖动(避免点按误触),一旦确认立刻把拖动全权交给后端原生循环
+    if (Math.abs(e.screenY - dragState.startY) > 4) {
+      dragState.moved = true;
       dragging = true;
       strip.classList.add("is-dragging");
-      strip.setPointerCapture(e.pointerId);
       invoke("emit_collapse_request", {}).catch(() => {});
-    } catch { /* ignore */ }
+      invoke("strip_drag_start", {}).catch(() => {});
+    }
   });
-  strip.addEventListener("pointermove", async (e) => {
+  window.addEventListener("pointerup", () => {
     if (!dragState) return;
-    try {
-      const scale = await getCurrentWindow().scaleFactor();
-      const pos = await getCurrentWindow().outerPosition();
-      const dy = e.screenY * scale - dragState.startY;
-      await getCurrentWindow().setPosition(
-        new PhysicalPosition(pos.x, Math.round(dragState.winY + dy))
-      );
-    } catch { /* ignore */ }
-  });
-  window.addEventListener("pointerup", async () => {
-    if (!dragState) return;
+    const wasDrag = dragState.moved;
     dragState = null;
-    dragging = false;
-    strip.classList.remove("is-dragging");
-    try {
-      await invoke("snap_strip");
-      await invoke("save_strip_position");
-    } catch { /* ignore */ }
+    if (wasDrag) {
+      // 后端循环检测到左键松开自行收尾(吸附+持久化),这里只清前端状态
+      window.setTimeout(() => {
+        dragging = false;
+        strip.classList.remove("is-dragging");
+      }, 120);
+    }
   });
-
   invoke<Task[]>("get_tasks").then((t) => { tasks = t; render(); });
   listen<Task[]>("tasks-changed", (ev) => { tasks = ev.payload; render(); });
 
