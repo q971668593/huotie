@@ -106,7 +106,7 @@ function mountQuickInput() {
 function mountSticker() {
   document.body.innerHTML = `
     <div class="st-strip" id="st-strip">
-      <div class="st-strip-logo"><img class="st-logo-img" src="/logo.svg" alt="" draggable="false" /></div>
+      <div class="st-strip-logo"><img class="st-logo-img" src="/logo.png" alt="" draggable="false" /></div>
       <div class="st-strip-items" id="st-strip-items"></div>
       <div class="st-strip-tail" id="st-strip-tail"></div>
     </div>`;
