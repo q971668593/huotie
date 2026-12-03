@@ -44,9 +44,9 @@ kbd {
   width: calc(100% - 8px);
   height: calc(100% - 8px);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
   padding: 14px 20px 10px;
   display: flex; flex-direction: column;
 }

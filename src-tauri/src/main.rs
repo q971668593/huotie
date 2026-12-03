@@ -894,7 +894,106 @@ fn toggle_quick_input(app: &tauri::AppHandle) {
     }
 }
 
-/// Windows 前台焦点锁定的标准解法:把调用线程附加到前台线程输入队列,
+/// 快捷输入窗拖动:按住标签条后,原生线程逐帧跟手,松开即停,多屏不断
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn qi_drag_start(app: tauri::AppHandle) {
+    let win = match app.get_webview_window("quickinput") {
+        Some(w) => w,
+        None => return,
+    };
+    let hwnd = match sticker_root_hwnd(&win) {
+        Some(h) => h,
+        None => return,
+    };
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct POINT2 {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    struct RECT2 {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MONITORINFO2 {
+        cb_size: u32,
+        rc_monitor: RECT2,
+        rc_work: RECT2,
+        flags: u32,
+    }
+    extern "system" {
+        fn GetCursorPos(p: *mut POINT2) -> i32;
+        fn GetWindowRect(hwnd: isize, r: *mut RECT2) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+        fn GetAsyncKeyState(vk: i32) -> i16;
+        fn MonitorFromPoint(pt: POINT2, flags: u32) -> isize;
+        fn GetMonitorInfoW(hmon: isize, info: *mut MONITORINFO2) -> i32;
+    }
+    const VK_LBUTTON: i32 = 1;
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    unsafe {
+        let mut c0 = POINT2 { x: 0, y: 0 };
+        if GetCursorPos(&mut c0) == 0 {
+            return;
+        }
+        let mut rc = RECT2 { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(hwnd, &mut rc) == 0 {
+            return;
+        }
+        let (w0, _h0) = (rc.right - rc.left, rc.bottom - rc.top);
+        loop {
+            // 左键松开即停
+            if GetAsyncKeyState(VK_LBUTTON) >= 0 {
+                break;
+            }
+            let mut p = POINT2 { x: 0, y: 0 };
+            if GetCursorPos(&mut p) == 0 {
+                break;
+            }
+            let mut nx = rc.left + (p.x - c0.x);
+            let mut ny = rc.top + (p.y - c0.y);
+            // 夹进光标所在屏,至少露 60px,丢不了
+            let mut mi = MONITORINFO2 {
+                cb_size: std::mem::size_of::<MONITORINFO2>() as u32,
+                rc_monitor: RECT2 { left: 0, top: 0, right: 0, bottom: 0 },
+                rc_work: RECT2 { left: 0, top: 0, right: 0, bottom: 0 },
+                flags: 0,
+            };
+            if GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
+                let (ml, mt, mr, mb) = (
+                    mi.rc_monitor.left,
+                    mi.rc_monitor.top,
+                    mi.rc_monitor.right,
+                    mi.rc_monitor.bottom,
+                );
+                nx = nx.clamp(ml - w0 + 60, (mr - 60).max(ml - w0 + 60));
+                ny = ny.clamp(mt, (mb - 60).max(mt));
+            }
+            // NOSIZE|NOACTIVATE,顺手抢置顶
+            SetWindowPos(hwnd, -1, nx, ny, 0, 0, 0x11);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn qi_drag_start(_app: tauri::AppHandle) {}
+
+/// Windows 前台焦点锁定的标准解法:把调用线程附加到前台线程输入队列,/// Windows 前台焦点锁定的标准解法:把调用线程附加到前台线程输入队列,
 /// 然后 SetForegroundWindow 才真正生效。
 #[cfg(target_os = "windows")]
 fn force_foreground(hwnd: isize) {
@@ -1025,6 +1124,10 @@ fn main() {
                             let _ = p.set_always_on_top(true);
                         }
                     }
+                    // 输入框是临时窗口:存在就扶一把,不存在跳过
+                    if let Some(q) = ah.get_webview_window("quickinput") {
+                        let _ = q.set_always_on_top(true);
+                    }
                 });
             }
             // Windows 开机自检:窗口刚创建时句柄可能还没就位,定位可能落空;
@@ -1116,6 +1219,7 @@ fn main() {
             set_hotkey,
             set_autostart,
             set_strip_y_percent,
+            qi_drag_start,
             find_sticker,
             save_strip_position,
             snap_strip,

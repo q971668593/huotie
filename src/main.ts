@@ -2,7 +2,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { PhysicalPosition } from "@tauri-apps/api/dpi";
 import "./style.css";
 
 interface Task {
@@ -43,31 +42,13 @@ function mountQuickInput() {
 
   const input = document.getElementById("qi-input") as HTMLInputElement;
 
-  // 顶部标签条作为拖拽把手,自由拖动整个输入窗
+  // 顶部标签条按住即拖:通知后端原生线程逐帧跟手(跟小条一个原理),多屏不断不卡
   const label = document.querySelector(".qi-label") as HTMLElement;
-  let qiDrag: { startX: number; startY: number; winX: number; winY: number } | null = null;
   label.style.cursor = "move";
-  label.addEventListener("mousedown", async (e) => {
+  label.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
-    try {
-      const pos = await getCurrentWindow().outerPosition();
-      const scale = await getCurrentWindow().scaleFactor();
-      qiDrag = { startX: e.screenX * scale, startY: e.screenY * scale, winX: pos.x, winY: pos.y };
-      label.setPointerCapture(e.pointerId);
-    } catch { /* ignore */ }
+    invoke("qi_drag_start", {}).catch(() => {});
   });
-  label.addEventListener("pointermove", async (e) => {
-    if (!qiDrag) return;
-    try {
-      const scale = await getCurrentWindow().scaleFactor();
-      const dx = e.screenX * scale - qiDrag.startX;
-      const dy = e.screenY * scale - qiDrag.startY;
-      await getCurrentWindow().setPosition(
-        new PhysicalPosition(Math.round(qiDrag.winX + dx), Math.round(qiDrag.winY + dy))
-      );
-    } catch { /* ignore */ }
-  });
-  window.addEventListener("pointerup", () => { qiDrag = null; });
 
   function pinFocus() {
     input.focus();
