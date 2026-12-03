@@ -231,14 +231,17 @@ fn undo_delete(app: tauri::AppHandle, state: State<AppState>) -> Vec<Task> {
 fn set_expanded(app: tauri::AppHandle, expanded: bool) {
     if let Some(panel) = app.get_webview_window("panel") {
         if expanded {
+            // 展开:移回正确位置再显示
             position_panel(&app, &panel);
-            // 展开:先恢复接收鼠标事件,再显示
-            let _ = panel.set_ignore_cursor_events(false);
             let _ = panel.show();
         } else {
             let _ = panel.hide();
-            // 隐藏时必须鼠标穿透,否则看不见但挡点击
-            let _ = panel.set_ignore_cursor_events(true);
+            // 隐藏时把窗口扔到屏幕外:物理上不存在挡点击的可能
+            // (set_ignore_cursor_events 在 WebView2 上不可靠,子进程窗口照样吃输入)
+            let _ = panel.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+                x: -20000,
+                y: -20000,
+            }));
         }
     }
 }
@@ -535,6 +538,14 @@ fn main() {
                 let pct = load_settings(app.handle()).strip_y_percent;
                 position_sticker_at(&win, pct);
                 let _ = win.show();
+            }
+
+            // 面板初始扔出屏幕,防止隐藏状态挡住右缘点击
+            if let Some(panel) = app.get_webview_window("panel") {
+                let _ = panel.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+                    x: -20000,
+                    y: -20000,
+                }));
             }
 
             // 系统托盘
