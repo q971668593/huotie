@@ -107,7 +107,7 @@ kbd {
   border: 1px solid var(--line-strong);
   border-right: none;
   border-radius: 12px 0 0 12px;
-  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.10);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -172,7 +172,7 @@ kbd {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 16px;
-  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.12);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   transform: translateX(104%);
