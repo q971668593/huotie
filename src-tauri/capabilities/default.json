@@ -28,6 +28,6 @@
     "global-shortcut:default",
     "autostart:default",
     "core:window:allow-start-dragging",
-    "core:window:allow-outer-position"
+    "core:window:allow-set-always-on-top"
   ]
 }

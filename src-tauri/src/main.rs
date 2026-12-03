@@ -37,6 +37,8 @@ struct AppState {
     last_deleted: Mutex<Option<DeletedEntry>>,
     /// 面板是否展开(后端权威状态,供边缘悬停轮询线程判断)
     panel_expanded: AtomicBool,
+    /// 贴纸是否正在被拖动(置顶看门狗此时不抢位置,免得跟拖动线程打架)
+    dragging: AtomicBool,
 }
 
 /// 用户设置:快捷键(加速器字符串) + 开机自启
@@ -296,6 +298,11 @@ fn set_expanded(app: tauri::AppHandle, state: State<AppState>, expanded: bool) {
             place_sticker_full(&app);
             position_panel(&app, &panel);
             let _ = panel.show();
+            // 双双抢回置顶最前:别的置顶软件后来居上也压不住我们
+            let _ = panel.set_always_on_top(true);
+            if let Some(strip) = app.get_webview_window("sticker") {
+                let _ = strip.set_always_on_top(true);
+            }
             // 聚焦到面板,避免多屏下焦点还停留在别的屏导致位置错乱观感
             let _ = panel.set_focus();
         } else {
@@ -468,16 +475,17 @@ fn win_place_sticker(win: &tauri::WebviewWindow, x: i32, y: i32) {
         ) -> i32;
         fn GetAncestor(hwnd: isize, flags: u32) -> isize;
     }
-    const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const GA_ROOT: u32 = 2;
+    const HWND_TOPMOST: isize = -1;
     unsafe {
         let root = GetAncestor(hwnd, GA_ROOT);
         let target = if root != 0 { root } else { hwnd };
-        SetWindowPos(target, 0, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        // 落位即抢回置顶最前:别的软件也是置顶时,谁最后抢谁在上
+        SetWindowPos(target, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         // 兜底:若 hwnd 是内层网页且曾被挪出去过,把它钉回窗口左上填满
         if target != hwnd {
-            SetWindowPos(hwnd, 0, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(hwnd, target, 0, 0, w, h, SWP_NOACTIVATE);
         }
     }
 }
@@ -631,6 +639,7 @@ fn find_sticker(app: tauri::AppHandle) {
             place_sticker_full(&app);
         }
         let _ = win.show();
+        let _ = win.set_always_on_top(true);
         let _ = win.set_focus();
     }
 }
@@ -650,6 +659,7 @@ fn strip_drag_start(app: tauri::AppHandle) {
         Some(h) => h,
         None => return,
     };
+    app.state::<AppState>().dragging.store(true, Ordering::Relaxed);
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct POINT {
@@ -751,8 +761,8 @@ fn strip_drag_start(app: tauri::AppHandle) {
                     ny = max_y;
                 }
                 if ny != last_y || target_x != last_x {
-                    // SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE = 0x1|0x4|0x10 = 0x15
-                    SetWindowPos(hwnd, 0, target_x, ny, 0, 0, 0x15);
+                    // SWP_NOSIZE|SWP_NOACTIVATE = 0x1|0x10 = 0x11,顺手抢回置顶最前
+                    SetWindowPos(hwnd, -1, target_x, ny, 0, 0, 0x11);
                     last_y = ny;
                     last_x = target_x;
                 }
@@ -771,6 +781,7 @@ fn strip_drag_start(app: tauri::AppHandle) {
                 std::thread::sleep(std::time::Duration::from_millis(150));
                 place_sticker_sliver(&app2);
             }
+            app2.state::<AppState>().dragging.store(false, Ordering::Relaxed);
         });
     }
 }
@@ -950,6 +961,7 @@ fn main() {
                 tasks: Mutex::new(tasks),
                 last_deleted: Mutex::new(None),
                 panel_expanded: AtomicBool::new(false),
+            dragging: AtomicBool::new(false),
             });
 
             // 开机自启动按设置生效(默认开)
@@ -988,6 +1000,33 @@ fn main() {
             // (Windows 已在 place_sticker_initial 里一步到位)
             #[cfg(not(target_os = "windows"))]
             place_sticker_sliver(app.handle());
+            // 置顶看门狗:别的置顶软件后来居上盖住我们时,5 秒内抢回来
+            #[cfg(target_os = "windows")]
+            {
+                let ah = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if ah
+                        .state::<AppState>()
+                        .dragging
+                        .load(Ordering::Relaxed)
+                    {
+                        continue;
+                    }
+                    if let Some(w) = ah.get_webview_window("sticker") {
+                        let _ = w.set_always_on_top(true);
+                    }
+                    if ah
+                        .state::<AppState>()
+                        .panel_expanded
+                        .load(Ordering::Relaxed)
+                    {
+                        if let Some(p) = ah.get_webview_window("panel") {
+                            let _ = p.set_always_on_top(true);
+                        }
+                    }
+                });
+            }
             // Windows 开机自检:窗口刚创建时句柄可能还没就位,定位可能落空;
             // 头 3 秒内每 400ms 自检一次,对不准就补一次,碰到展开就停手
             #[cfg(target_os = "windows")]
